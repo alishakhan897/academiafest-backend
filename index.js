@@ -12,7 +12,7 @@ app.use(express.json());
 
 app.use(
   cors({
-    origin: "*", 
+    origin: "*",
   })
 );
 
@@ -23,7 +23,6 @@ const io = new Server(server, {
     origin: "*",
   },
 });
-
 
 io.on("connection", (socket) => {
   console.log("User connected: " + socket.id);
@@ -38,19 +37,19 @@ mongoose
   .then(() => console.log("MongoDB Connected Successfully"))
   .catch((err) => console.error("MongoDB Connection Error:", err));
 
-
-
+// Schema
 const studentsch = new mongoose.Schema(
   {
     studyLocation: { type: [String], default: [] },
 
-    studentName: { type: String, required: true },
+    studentName: { type: String, required: true, trim: true },
     gender: { type: String, required: true },
 
     mobileNumber: {
       type: String,
       required: true,
       unique: true,
+      trim: true,
       validate: {
         validator: (v) => /^[0-9]{10}$/.test(v),
         message: "Invalid mobile number",
@@ -61,6 +60,7 @@ const studentsch = new mongoose.Schema(
       type: String,
       required: true,
       unique: true,
+      trim: true,
       validate: {
         validator: (v) => /^[0-9]{10}$/.test(v),
         message: "Invalid WhatsApp number",
@@ -69,7 +69,7 @@ const studentsch = new mongoose.Schema(
 
     parentMobileNumber: String,
     email: String,
-    city: { type: String, required: true },
+    city: { type: String, required: true, trim: true },
 
     courses: { type: [String], default: [] },
 
@@ -87,18 +87,16 @@ const studentsch = new mongoose.Schema(
 
 const Student = mongoose.model("student", studentsch);
 
-
-
+// POST Student
 app.post("/api/student", async (req, res) => {
   try {
     const { mobileNumber, whatsappNumber } = req.body;
 
+    // Correct Duplicate Check
     const exists = await Student.findOne({
       $or: [
-        { mobileNumber },
-        { whatsappNumber },
-        { mobileNumber: whatsappNumber },
-        { whatsappNumber: mobileNumber },
+        { mobileNumber: { $in: [mobileNumber, whatsappNumber] } },
+        { whatsappNumber: { $in: [mobileNumber, whatsappNumber] } },
       ],
     });
 
@@ -113,7 +111,7 @@ app.post("/api/student", async (req, res) => {
 
     io.emit("new-student", newStudent);
 
-    res.status(201).json({
+    return res.status(201).json({
       message: "Student data saved successfully!",
       data: newStudent,
     });
@@ -122,15 +120,15 @@ app.post("/api/student", async (req, res) => {
 
     if (error.code === 11000) {
       return res.status(400).json({
-        message: "Duplicate number detected!",
+        message: "This mobile number or WhatsApp number is already registered!",
       });
     }
 
-    res.status(500).json({ message: "Error saving student data" });
+    return res.status(500).json({ message: "Error saving student data" });
   }
 });
 
-
+// GET Student Data
 app.get("/api/studentdata", async (req, res) => {
   try {
     const students = await Student.find({}).sort({ createdAt: -1 });
@@ -141,8 +139,7 @@ app.get("/api/studentdata", async (req, res) => {
   }
 });
 
-
-
+// DELETE Student
 app.delete("/api/studentdata/:id", async (req, res) => {
   try {
     await Student.findByIdAndDelete(req.params.id);
@@ -155,19 +152,17 @@ app.delete("/api/studentdata/:id", async (req, res) => {
   }
 });
 
-
-
+// UPDATE Student
 app.put("/api/studentdata/:id", async (req, res) => {
   try {
     const { mobileNumber, whatsappNumber } = req.body;
 
+    // Duplicate Check (Self record exclude)
     const exists = await Student.findOne({
       _id: { $ne: req.params.id },
       $or: [
-        { mobileNumber },
-        { whatsappNumber },
-        { mobileNumber: whatsappNumber },
-        { whatsappNumber: mobileNumber },
+        { mobileNumber: { $in: [mobileNumber, whatsappNumber] } },
+        { whatsappNumber: { $in: [mobileNumber, whatsappNumber] } },
       ],
     });
 
@@ -190,8 +185,7 @@ app.put("/api/studentdata/:id", async (req, res) => {
   }
 });
 
-
-
+// Start Server
 server.listen(process.env.PORT || 5000, () => {
   console.log(`Server running on port ${process.env.PORT || 5000}`);
 });
