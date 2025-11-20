@@ -2,78 +2,186 @@ import express from "express";
 import mongoose from "mongoose";
 import dotenv from "dotenv";
 import cors from "cors";
-
+import { Server } from "socket.io";
+import http from "http";
 
 dotenv.config();
 
 const app = express();
 app.use(express.json());
-app.use(cors());
+
+app.use(
+  cors({
+    origin: "*", 
+  })
+);
+
+const server = http.createServer(app);
+
+const io = new Server(server, {
+  cors: {
+    origin: "*",
+  },
+});
 
 
-mongoose.connect(process.env.MONGO_URI)
-    .then(() => console.log("MongoDB Connected Successfully"))
-    .catch((err) => console.error("MongoDB Connection Error:", err));
+io.on("connection", (socket) => {
+  console.log("User connected: " + socket.id);
+
+  socket.on("disconnect", () => {
+    console.log("User disconnected: " + socket.id);
+  });
+});
+
+mongoose
+  .connect(process.env.MONGO_URI)
+  .then(() => console.log("MongoDB Connected Successfully"))
+  .catch((err) => console.error("MongoDB Connection Error:", err));
 
 
-const studentsch = new mongoose.Schema({
-    interestedin: String,
-    name: String,
-    gender: String,
-    mobile: String,
-    whatsapp: String,
-    parentMobile: String,
+
+const studentsch = new mongoose.Schema(
+  {
+    studyLocation: { type: [String], default: [] },
+
+    studentName: { type: String, required: true },
+    gender: { type: String, required: true },
+
+    mobileNumber: {
+      type: String,
+      required: true,
+      unique: true,
+      validate: {
+        validator: (v) => /^[0-9]{10}$/.test(v),
+        message: "Invalid mobile number",
+      },
+    },
+
+    whatsappNumber: {
+      type: String,
+      required: true,
+      unique: true,
+      validate: {
+        validator: (v) => /^[0-9]{10}$/.test(v),
+        message: "Invalid WhatsApp number",
+      },
+    },
+
+    parentMobileNumber: String,
     email: String,
-    city: String,
-    course: [String],
-    eventInterest: String,
-    firstReferral: {
-        name: String,
-        mobile: String,
-    },
-    secondReferral: {
-        name: String,
-        mobile: String,
-    },
-    source: String,
-}) 
+    city: { type: String, required: true },
 
-const Student = mongoose.model("student", studentsch); 
+    courses: { type: [String], default: [] },
+
+    event: { type: String, required: true },
+
+    referral1Name: String,
+    referral1Mobile: String,
+    referral2Name: String,
+    referral2Mobile: String,
+
+    source: String,
+  },
+  { timestamps: true }
+);
+
+const Student = mongoose.model("student", studentsch);
+
+
+
 app.post("/api/student", async (req, res) => {
   try {
+    const { mobileNumber, whatsappNumber } = req.body;
+
+    const exists = await Student.findOne({
+      $or: [
+        { mobileNumber },
+        { whatsappNumber },
+        { mobileNumber: whatsappNumber },
+        { whatsappNumber: mobileNumber },
+      ],
+    });
+
+    if (exists) {
+      return res.status(400).json({
+        message: "This mobile number or WhatsApp number is already registered!",
+      });
+    }
+
     const newStudent = new Student(req.body);
     await newStudent.save();
-    res.status(201).json({ message: "Student data saved successfully!" });
+
+    io.emit("new-student", newStudent);
+
+    res.status(201).json({
+      message: "Student data saved successfully!",
+      data: newStudent,
+    });
   } catch (error) {
     console.error(error);
+
+    if (error.code === 11000) {
+      return res.status(400).json({
+        message: "Duplicate number detected!",
+      });
+    }
+
     res.status(500).json({ message: "Error saving student data" });
   }
 });
 
-app.get("/api/studentdata" , async(req , res) => {
+
+app.get("/api/studentdata", async (req, res) => {
   try {
-    const students = await Student.find({});
+    const students = await Student.find({}).sort({ createdAt: -1 });
     res.json(students);
   } catch (err) {
     console.log("Error fetching student data:", err);
     res.status(500).json({ message: "Internal Server Error" });
   }
-})
- 
+});
+
+
+
 app.delete("/api/studentdata/:id", async (req, res) => {
   try {
     await Student.findByIdAndDelete(req.params.id);
+
+    io.emit("delete-student", req.params.id);
+
     res.json({ message: "Student deleted" });
   } catch (err) {
     res.status(500).json({ message: "Error deleting student" });
   }
 });
 
+
+
 app.put("/api/studentdata/:id", async (req, res) => {
   try {
+    const { mobileNumber, whatsappNumber } = req.body;
+
+    const exists = await Student.findOne({
+      _id: { $ne: req.params.id },
+      $or: [
+        { mobileNumber },
+        { whatsappNumber },
+        { mobileNumber: whatsappNumber },
+        { whatsappNumber: mobileNumber },
+      ],
+    });
+
+    if (exists) {
+      return res.status(400).json({
+        message: "This mobile number or WhatsApp number is already registered!",
+      });
+    }
+
     const updated = await Student.findByIdAndUpdate(req.params.id, req.body, {
       new: true,
     });
+
+    io.emit("update-student", updated);
 
     res.json(updated);
   } catch (err) {
@@ -84,11 +192,6 @@ app.put("/api/studentdata/:id", async (req, res) => {
 
 
 
-
-
-
-
-app.listen(process.env.PORT || 5000, () => {
-    console.log(`Server running on port ${process.env.PORT || 5000}`);
+server.listen(process.env.PORT || 5000, () => {
+  console.log(`Server running on port ${process.env.PORT || 5000}`);
 });
-
